@@ -33,6 +33,22 @@ function failureDenyReason(reason: string): string {
   return `AI auto-approval could not approve this action: ${reason}`;
 }
 
+function humanTimeoutDenyReason(
+  auditBase: { classifierDecision?: ReviewDecision; failureReason?: string },
+  timeoutSeconds: number,
+): string {
+  const cause = auditBase.classifierDecision?.rationale
+    ? `AI auto-approval rejected this action. Reason: ${auditBase.classifierDecision.rationale}`
+    : auditBase.failureReason
+      ? `AI auto-approval could not approve this action: ${auditBase.failureReason}`
+      : "AI auto-approval rejected this action.";
+  return [
+    cause,
+    `The action required explicit user consent, but the user did not complete manual approval within ${timeoutSeconds} seconds, so the approval timed out.`,
+    "Complete the task with a different action that still satisfies the user's request if possible; if this action is genuinely required, explain why and retry it.",
+  ].join(" ");
+}
+
 async function handleHumanFallback(
   ctx: ExtensionContextLike,
   config: AutoReviewConfig,
@@ -67,10 +83,12 @@ async function handleHumanFallback(
   }
 
   store.recordDenial();
-  const reason = human.reason
-    ?? auditBase.classifierDecision?.rationale
-    ?? auditBase.failureReason
-    ?? "Manual approval was rejected.";
+  const reason = human.state === "timeout"
+    ? humanTimeoutDenyReason(auditBase, config.approvalTimeoutSeconds)
+    : human.reason
+      ?? auditBase.classifierDecision?.rationale
+      ?? auditBase.failureReason
+      ?? "Manual approval was rejected.";
   await writeAudit(config, {
     event: "decision",
     route: "human",
