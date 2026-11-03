@@ -793,7 +793,7 @@ async function run(): Promise<void> {
       },
     );
     assert.equal(decision.outcome, "allow");
-    assert.equal(capturedOptions?.temperature, 0);
+    assert.equal("temperature" in (capturedOptions ?? {}), false);
     assert.equal(capturedOptions?.apiKey, "test-key-from-models-json");
     assert.deepEqual(capturedOptions?.headers, { "X-Custom-Header": "yes" });
     assert.deepEqual(capturedOptions?.env, { PROXY_REGION: "eu" });
@@ -917,8 +917,7 @@ async function run(): Promise<void> {
   await test("classifier stays backward compatible when registry lacks getApiKeyAndHeaders", async () => {
     // Older pi runtimes do not expose ModelRegistry.getApiKeyAndHeaders on the
     // extension context. The classifier must fall back to the original behavior
-    // (call completeSimple with temperature only) rather than throwing or
-    // injecting undefined auth fields.
+    // (call completeSimple without injecting auth fields) rather than throwing.
     let capturedOptions: Record<string, unknown> | undefined;
     const decision = await classifyAction(
       ctx({
@@ -932,7 +931,7 @@ async function run(): Promise<void> {
       },
     );
     assert.equal(decision.outcome, "allow");
-    assert.equal(capturedOptions?.temperature, 0);
+    assert.equal("temperature" in (capturedOptions ?? {}), false);
     assert.equal("apiKey" in (capturedOptions ?? {}), false, "apiKey must not be present when registry lacks getApiKeyAndHeaders");
     assert.equal("headers" in (capturedOptions ?? {}), false, "headers must not be present when registry lacks getApiKeyAndHeaders");
     assert.equal("env" in (capturedOptions ?? {}), false, "env must not be present when registry lacks getApiKeyAndHeaders");
@@ -958,7 +957,7 @@ async function run(): Promise<void> {
       },
     );
     assert.equal(decision.outcome, "allow");
-    assert.equal(capturedOptions?.temperature, 0);
+    assert.equal("temperature" in (capturedOptions ?? {}), false);
     assert.equal("apiKey" in (capturedOptions ?? {}), false);
     assert.equal("headers" in (capturedOptions ?? {}), false);
     assert.equal("env" in (capturedOptions ?? {}), false);

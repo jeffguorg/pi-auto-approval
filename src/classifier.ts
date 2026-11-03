@@ -218,7 +218,6 @@ export async function classifyAction(
         timestamp: Date.now(),
       }],
     }, {
-      temperature: 0,
       ...auth,
     }),
     config.classifierTimeoutSeconds * 1000,
