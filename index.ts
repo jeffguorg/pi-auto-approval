@@ -3,6 +3,7 @@ import { configPath, DEFAULT_CONFIG, loadConfig, logPath, saveConfig } from "./s
 import { evaluateToolCall } from "./src/decision.js";
 import { SessionApprovalStore } from "./src/session-approval-store.js";
 import { selectClassifierModel } from "./src/model-selector.js";
+import { SYSTEM_ONE_PREFIX, parseSystemOneModelRef } from "./src/systemone.js";
 
 type ExtensionAPI = {
   on(event: string, handler: (...args: any[]) => any): void;
@@ -131,6 +132,15 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
           notify(ctx, "approval classifier model: current");
           break;
         }
+        if (rest === SYSTEM_ONE_PREFIX.slice(0, -1)) {
+          notify(ctx, "System One needs a model id, for example: /auto-approval model systemone/kev", "warning");
+          break;
+        }
+        if (parseSystemOneModelRef(rest)) {
+          persist({ ...config, classifierModel: rest }, ctx);
+          notify(ctx, `approval classifier model: ${rest}`);
+          break;
+        }
         notify(ctx, "Use /auto-approval model to select an approval classifier model.", "warning");
         break;
       }
@@ -141,6 +151,9 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
           [
             `state: ${stateText(config)}`,
             `approval classifier model: ${classifierModelText(config)}`,
+            ...(parseSystemOneModelRef(config.classifierModel)
+              ? [`systemone endpoint: ${config.systemone.baseUrl}`]
+              : []),
             `config: ${configPath()}`,
             `audit log: ${logPath()}`,
           ].join("\n"),

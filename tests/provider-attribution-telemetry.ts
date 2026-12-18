@@ -14,7 +14,14 @@ const config: AutoReviewConfig = {
   allow: [],
   deny: [],
   environment: "",
+  workspaceWriteTools: {},
   audit: false,
+  systemone: {
+    baseUrl: "http://127.0.0.1:5800",
+    apiKey: null,
+    allowProbability: 0.7,
+    maxRiskScore: 1.1,
+  },
 };
 
 const subject = {

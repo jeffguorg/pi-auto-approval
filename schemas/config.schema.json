@@ -11,9 +11,41 @@
     "classifierTimeoutSeconds": { "type": "number", "exclusiveMinimum": 0, "default": 90 },
     "maxConsecutiveDenials": { "type": "number", "exclusiveMinimum": 0, "default": 3 },
     "safeCommandAllowlist": { "type": "array", "items": { "type": "string" }, "default": [] },
+    "workspaceWriteTools": {
+      "type": "object",
+      "description": "Whitelist of write tools allowed without classifier review. A string value names the top-level input parameter that must resolve inside the current working directory; the special value \"-\" allows the tool unconditionally (no path parameter consulted, no boundary check); null removes a built-in default entry. Any miss falls back to the normal review pipeline.",
+      "additionalProperties": { "type": ["string", "null"] },
+      "default": {
+        "write": "path",
+        "edit": "path",
+        "replace": "path",
+        "replace_match": "path",
+        "insert": "path",
+        "copy": "path",
+        "move": "path",
+        "undo_last_change": "path"
+      }
+    },
     "allow": { "type": "array", "items": { "type": "string" }, "default": [] },
     "deny": { "type": "array", "items": { "type": "string" }, "default": [] },
     "environment": { "type": "string", "default": "" },
-    "audit": { "type": "boolean", "default": true }
+    "audit": { "type": "boolean", "default": false },
+    "systemone": {
+      "type": "object",
+      "description": "Local decision-model endpoint. It is used only when classifierModel is 'systemone/<model-id>', and it is called directly over POST {baseUrl}/v1/systemone (llama.cpp, llama-swap, Ollama), never through the Pi model registry.",
+      "additionalProperties": false,
+      "properties": {
+        "baseUrl": { "type": "string", "default": "http://127.0.0.1:5800" },
+        "apiKey": { "type": ["string", "null"], "default": null },
+        "allowProbability": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.7 },
+        "maxRiskScore": { "type": "number", "minimum": 0, "maximum": 3, "default": 1.1 }
+      },
+      "default": {
+        "baseUrl": "http://127.0.0.1:5800",
+        "apiKey": null,
+        "allowProbability": 0.7,
+        "maxRiskScore": 1.1
+      }
+    }
   }
 }

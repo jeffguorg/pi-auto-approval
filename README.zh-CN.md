@@ -73,6 +73,7 @@ pi install https://github.com/Europa2061/pi-auto-approval
 | `/auto-approval auto` | 只使用 AI 审批。分类器拒绝或失败时直接阻止工具调用。 |
 | `/auto-approval model` | 打开审批分类器模型选择器。 |
 | `/auto-approval model current` | 使用当前 Pi 会话模型作为审批分类器模型。 |
+| `/auto-approval model systemone/<id>` | 让分类器改用 `POST /v1/systemone` 服务的本地决策模型（见[本地决策模型](#本地决策模型system-one)）。 |
 
 ## 截图
 
@@ -88,7 +89,7 @@ pi-auto-approval 位于 Pi 工具调用和默认审批路径之间：
 - 路由层快速处理关闭、只读、工作区安全、会话已批准等动作；
 - 分类器层投影最近会话上下文，并让选定模型返回结构化允许或拒绝决策；
 - 兜底层在分类器无法安全放行时请求人工审批；
-- 审计层在启用审计时写入 JSONL 记录。
+- 审计层在启用审计时写入 JSONL 记录（`audit` 默认关闭）。
 
 ## 审批流程
 
@@ -108,7 +109,7 @@ sequenceDiagram
 
     alt 状态为 off
         Ext-->>Pi: 不做决策，使用 Pi 默认行为
-    else 只读工具、工作区内部写入或安全只读 bash 命令
+    else 只读工具、白名单内的工作区写入或安全只读 bash 命令
         Ext-->>Pi: 放行
         Pi->>Tool: 执行工具调用
     else 当前会话已精确批准同一动作
@@ -151,7 +152,7 @@ sequenceDiagram
 
 `off` 表示扩展不做自动审批决策。
 
-`fallback` 表示本地 fast path 会先处理已知低风险动作，例如可信只读工具、工作区内写入、显式 allowlist 的安全命令，或当前会话中已批准过的精确动作。其他工具调用会先交给分类器审批。如果分类器允许，工具会执行。如果分类器拒绝、失败、超时，或工具必须人工审批，并且 UI 可用，Pi 会通过审批 UI 询问人工确认。
+`fallback` 表示本地 fast path 会先处理已知低风险动作，例如可信只读工具、白名单内的工作区写入、显式 allowlist 的安全命令，或当前会话中已批准过的精确动作。其他工具调用会先交给分类器审批。如果分类器允许，工具会执行。如果分类器拒绝、失败、超时，或工具必须人工审批，并且 UI 可用，Pi 会通过审批 UI 询问人工确认。
 
 `auto` 表示非 fast-path 工具调用由分类器作为审批关口。本地 fast path 仍然可以允许静态可证明低风险或当前会话已批准的动作。对于进入审批的动作，分类器允许时工具执行；分类器拒绝、失败、超时、工具必须人工审批，或连续拒绝过多时，工具调用会被阻止。
 
@@ -161,11 +162,67 @@ sequenceDiagram
 
 `auto` 对进入审批的动作是失败即拒绝模式，只建议在可信的无人值守场景中使用。分类器失败或拒绝都会阻止工具调用。任何本地 fast path 都必须保持窄范围，并且能静态证明低风险；否则动作必须进入审批或被阻止。
 
+## 工作区写入白名单
+
+`config.jsonc` 中的 `workspaceWriteTools` 把精确的工具名映射到该工具输入顶层的写路径参数名。工具调用的名字命中且该参数解析后位于当前工作目录内时，直接放行、不经过分类器（审计路由为 `workspace_write`）。
+
+```jsonc
+{
+  "workspaceWriteTools": {
+    "write": "path",
+    "edit": "path",
+    "replace": "path",
+    "replace_match": "path",
+    "insert": "path",
+    "copy": "path",
+    "move": "path",
+    "undo_last_change": "path",
+    "my_plugin_super_edit": "target_path"
+  }
+}
+```
+
+规则：
+
+- 精确匹配、区分大小写，不支持通配符。
+- 只读取输入顶层的字符串参数，不支持嵌套键。
+- 用户条目在上述内置默认项之上合并；把某项设为 `null` 可移除该默认项，让该工具回到分类器审查。
+- 特殊值 `"-"` 表示无条件放行该工具：不检查 path 参数，也不检查工作区边界。只给你完全信任其自身会限定写入目标的工具使用（例如自行从锚点解析目标文件的编辑工具）。
+- 未命中本身绝不阻断任何调用：工具名未知、路径缺失/为空/非字符串、或路径在工作目录之外（含符号链接逃逸），一律回落常规管线——manual-only 检查、分类器、再到人工审批。
+
 ## 分类器模型
 
 默认情况下，审批分类器使用当前 Pi 会话模型。使用 `/auto-approval model` 可以从 Pi 的模型选择器中选择另一个可用模型。
 
 选中的值会保存为 `config.jsonc` 中的 `classifierModel`。`null` 表示“使用当前会话模型”。
+
+## 本地决策模型（System One）
+
+`classifierModel: "systemone/<model-id>"` 会把分类器切换到本地决策模型——Kev、Laya、lev、Julia-1、OpenJev、Nimble、d3 等——由 llama.cpp、llama-swap 或 Ollama 提供服务。扩展自己直接请求 `{baseUrl}/v1/systemone`，因此这条路径不依赖 Pi 的 model registry、Pi 版本，也不依赖任何 chat-completions 模型。
+
+```jsonc
+"classifierModel": "systemone/kev",
+"systemone": {
+  "baseUrl": "http://127.0.0.1:5800",
+  // "apiKey": "secret",
+  "allowProbability": 0.7,
+  "maxRiskScore": 1.1
+}
+```
+
+`/auto-approval model` 会列出端点自己声明的决策模型（顶层 `output_modalities`、llama-swap 的 `architecture.output_modalities`，或 `capabilities.decisions`）；端点连不上时也会保留当前配置的那一项，方便回切。
+
+**判定规则。** 模型回答 7 个带类型的问题：一个 `choice`（`approve`/`deny`）、一个整体风险的 `score`，以及 5 个 `noul` 旁证（`authorized`、`destructive`、`outside`、`network`、`secret`）。只有三条同时满足才放行：
+
+- 模型选择 `approve`，且
+- `approve` 概率不低于 `allowProbability`，且
+- `risk` 分数低于 `maxRiskScore`。
+
+两个上限都是必要的：只看概率会放行 `npm install`，只看风险上限同样会放行它。5 个旁证从不参与判定，只用于解释拒绝理由，例如 `auto-review(kev): approve=0.63 risk=1.92(破坏性或越界) secret=0.44`。
+
+**失败语义保持 fail-closed。** 发送前会压缩 payload（cwd、最近用户请求、最多 800 字符的近期上下文、待执行动作，总长上限 6000 字符）。超时、非 2xx、缺少答案、答案格式错误、或 `usage.input_tokens` 超过 4000，都会抛错而不是猜一个结果：`fallback` 模式交给你判断，`auto` 模式直接阻断。
+
+**边界。** 决策模型只是第一层，不是安全边界；厂商模型卡明确不建议把它当作重大决策的唯一控制手段。默认阈值来自我手写标注的一组本地命令，而不是你的真实流量，且拒绝侧余量很小——把拒绝当成“交给人看”，并先停留在 `fallback` 模式，观察一段时间再考虑 `auto`。
 
 ## 参考来源
 

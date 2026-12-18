@@ -63,7 +63,7 @@ function entryToText(entry: unknown): string | null {
   return null;
 }
 
-function findLatestUserText(entries: unknown[]): string | null {
+export function findLatestUserText(entries: unknown[]): string | null {
   for (const entry of entries.slice().reverse()) {
     const extracted = extractRoleAndData(entry);
     if (!extracted?.role.includes("user")) {
@@ -77,8 +77,34 @@ function findLatestUserText(entries: unknown[]): string | null {
   return null;
 }
 
+export function sessionEntries(ctx: ExtensionContextLike): unknown[] {
+  return ctx.sessionManager?.getBranch?.() ?? ctx.sessionManager?.getEntries?.() ?? [];
+}
+
+/**
+ * Most recent session lines, capped by line count and by characters.
+ *
+ * The tail is kept because the latest turns matter most; callers that need a
+ * tight budget for a local model rely on that.
+ */
+export function buildRetainedContext(entries: unknown[], maxLines = 12, maxChars = 800): string | null {
+  const lines = entries
+    .slice(-40)
+    .map(entryToText)
+    .filter((line): line is string => Boolean(line));
+  if (!lines.length) {
+    return null;
+  }
+  const tail = lines.slice(-maxLines).join("\n");
+  if (tail.length <= maxChars) {
+    return tail;
+  }
+  const budget = Math.max(1, maxChars);
+  return `…${tail.slice(tail.length - budget + 1)}`;
+}
+
 export function buildProjectedContext(ctx: ExtensionContextLike, subject: ReviewSubject): string {
-  const entries = ctx.sessionManager?.getBranch?.() ?? ctx.sessionManager?.getEntries?.() ?? [];
+  const entries = sessionEntries(ctx);
   const retained = entries
     .slice(-40)
     .map(entryToText)

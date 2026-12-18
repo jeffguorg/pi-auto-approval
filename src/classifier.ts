@@ -4,6 +4,14 @@ import { buildSystemPrompt } from "./prompt.js";
 import { getProviderAttributionHeaders, isProviderAttributionEnabled } from "./provider-attribution.js";
 import { toRecord } from "./common.js";
 
+import {
+  classifyWithSystemOne,
+  createHttpSystemOneClient,
+  isSystemOneModelRef,
+  parseSystemOneModelRef,
+  type SystemOneClient,
+} from "./systemone.js";
+
 export type ClassifierClient = (
   model: unknown,
   context: unknown,
@@ -185,7 +193,19 @@ export async function classifyAction(
   config: AutoReviewConfig,
   subject: ReviewSubject,
   client?: ClassifierClient,
+  systemOneClient?: SystemOneClient,
 ): Promise<ReviewDecision> {
+  // `systemone/<id>` routes to the local decision-model endpoint and never
+  // touches modelRegistry, so this path does not depend on the Pi version.
+  if (isSystemOneModelRef(config.classifierModel)) {
+    const systemOneModel = parseSystemOneModelRef(config.classifierModel);
+    if (!systemOneModel) {
+      throw new Error('classifierModel "systemone" needs a model id, for example "systemone/kev".');
+    }
+    const systemOne = systemOneClient ?? createHttpSystemOneClient(config.systemone);
+    return classifyWithSystemOne(systemOne, config, ctx, subject, systemOneModel);
+  }
+
   let completeSimple = client;
   let codingAgentPackage: string | undefined;
   if (!completeSimple) {

@@ -1,10 +1,22 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AutoReviewConfig, AutoReviewMode } from "./types.js";
+import type { AutoReviewConfig, AutoReviewMode, SystemOneSettings } from "./types.js";
 import { toRecord } from "./common.js";
 
 export const EXTENSION_ID = "pi-auto-approval";
+
+/**
+ * Local decision-model endpoint defaults. `classifierModel: "systemone/<id>"`
+ * opts in; while `classifierModel` stays null the agent's current model keeps
+ * classifying, so the default behaviour does not change.
+ */
+export const DEFAULT_SYSTEMONE: SystemOneSettings = {
+  baseUrl: "http://127.0.0.1:5800",
+  apiKey: null,
+  allowProbability: 0.7,
+  maxRiskScore: 1.1,
+};
 
 export const DEFAULT_CONFIG: AutoReviewConfig = {
   enabled: false,
@@ -14,10 +26,21 @@ export const DEFAULT_CONFIG: AutoReviewConfig = {
   classifierTimeoutSeconds: 90,
   maxConsecutiveDenials: 3,
   safeCommandAllowlist: [],
+  workspaceWriteTools: {
+    write: "path",
+    edit: "path",
+    replace: "path",
+    replace_match: "path",
+    insert: "path",
+    copy: "path",
+    move: "path",
+    undo_last_change: "path",
+  },
   allow: [],
   deny: [],
   environment: "",
-  audit: true,
+  audit: false,
+  systemone: { ...DEFAULT_SYSTEMONE },
 };
 
 export function extensionRoot(moduleUrl = import.meta.url): string {
@@ -50,6 +73,24 @@ function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+function mergeWorkspaceWriteTools(value: unknown): Record<string, string | null> {
+  const merged: Record<string, string | null> = { ...DEFAULT_CONFIG.workspaceWriteTools };
+  for (const [tool, pathKey] of Object.entries(toRecord(value))) {
+    const name = tool.trim();
+    if (!name) {
+      continue;
+    }
+    if (pathKey === null) {
+      delete merged[name];
+      continue;
+    }
+    if (typeof pathKey === "string" && pathKey.trim()) {
+      merged[name] = pathKey.trim();
+    }
+  }
+  return merged;
+}
+
 function positiveNumber(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
@@ -57,6 +98,27 @@ function positiveNumber(value: unknown, fallback: number): number {
 function normalizeMode(value: unknown): AutoReviewMode {
   return value === "auto" ? "auto" : "fallback";
 }
+function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeSystemOne(raw: unknown): SystemOneSettings {
+  const record = toRecord(raw);
+  const baseUrl = typeof record.baseUrl === "string" && record.baseUrl.trim()
+    ? record.baseUrl.trim().replace(/\/+$/, "")
+    : DEFAULT_SYSTEMONE.baseUrl;
+  const apiKey = typeof record.apiKey === "string" && record.apiKey.trim() ? record.apiKey.trim() : null;
+  return {
+    baseUrl,
+    apiKey,
+    allowProbability: clampNumber(record.allowProbability, DEFAULT_SYSTEMONE.allowProbability, 0, 1),
+    maxRiskScore: clampNumber(record.maxRiskScore, DEFAULT_SYSTEMONE.maxRiskScore, 0, 3),
+  };
+}
+
 
 export function normalizeConfig(raw: unknown): AutoReviewConfig {
   const record = toRecord(raw);
@@ -70,10 +132,12 @@ export function normalizeConfig(raw: unknown): AutoReviewConfig {
     classifierTimeoutSeconds: positiveNumber(record.classifierTimeoutSeconds, DEFAULT_CONFIG.classifierTimeoutSeconds),
     maxConsecutiveDenials: positiveNumber(record.maxConsecutiveDenials, DEFAULT_CONFIG.maxConsecutiveDenials),
     safeCommandAllowlist: stringArray(record.safeCommandAllowlist),
+    workspaceWriteTools: mergeWorkspaceWriteTools(record.workspaceWriteTools),
     allow: stringArray(record.allow),
     deny: stringArray(record.deny),
     environment: typeof record.environment === "string" ? record.environment : "",
-    audit: record.audit !== false,
+    audit: record.audit === true,
+    systemone: normalizeSystemOne(record.systemone),
   };
 }
 

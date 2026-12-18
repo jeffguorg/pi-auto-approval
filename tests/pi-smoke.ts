@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import piAutoApprovalExtension from "../index.js";
 import { evaluateToolCall } from "../src/decision.js";
-import { loadConfig, logPath } from "../src/extension-config.js";
+import { DEFAULT_CONFIG, configPath, loadConfig, logPath } from "../src/extension-config.js";
 import { SessionApprovalStore } from "../src/session-approval-store.js";
 import type { ExtensionContextLike } from "../src/types.js";
 
@@ -88,6 +88,9 @@ async function run(): Promise<void> {
   const previousLogsDir = process.env.PI_AUTO_APPROVAL_LOGS_DIR;
   process.env.PI_AUTO_APPROVAL_CONFIG_PATH = join(tempRoot, "config.jsonc");
   process.env.PI_AUTO_APPROVAL_LOGS_DIR = join(tempRoot, "logs");
+
+  // Audit logging is off by default, so opt in explicitly to keep covering it.
+  writeFileSync(configPath(), `${JSON.stringify({ ...DEFAULT_CONFIG, audit: true }, null, 2)}\n`, "utf-8");
 
   try {
     const harness = new PiHarness();

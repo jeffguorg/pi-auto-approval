@@ -1,5 +1,6 @@
 import type { AutoReviewConfig, ExtensionContextLike, ReviewDecision, ToolCallEventLike } from "./types.js";
 import { classifyAction, type ClassifierClient } from "./classifier.js";
+import type { SystemOneClient } from "./systemone.js";
 import { writeAudit } from "./logging.js";
 import { isSafeReadOnlyCommand } from "./safe-command.js";
 import { SessionApprovalStore } from "./session-approval-store.js";
@@ -10,7 +11,7 @@ import {
   getToolName,
   isManualOnlyTool,
   isReadOnlyTool,
-  isWorkspaceInternalPath,
+  matchWorkspaceWrite,
 } from "./tool-routing.js";
 import { getString, toRecord } from "./common.js";
 import { requestHumanApproval } from "./human-approval.js";
@@ -113,6 +114,7 @@ export async function evaluateToolCall(
   options: {
     tools?: unknown[];
     classifierClient?: ClassifierClient;
+    systemOneClient?: SystemOneClient;
   } = {},
 ): Promise<ToolCallDecision> {
   const started = Date.now();
@@ -143,7 +145,7 @@ export async function evaluateToolCall(
     return {};
   }
 
-  if ((toolName === "write" || toolName === "edit") && isWorkspaceInternalPath(input, cwd)) {
+  if (matchWorkspaceWrite(toolName, input, cwd, config.workspaceWriteTools)) {
     await writeAudit(config, {
       event: "decision",
       route: "workspace_write",
@@ -241,7 +243,7 @@ export async function evaluateToolCall(
 
   let classifierDecision: ReviewDecision | undefined;
   try {
-    classifierDecision = await classifyAction(ctx, config, subject, options.classifierClient);
+    classifierDecision = await classifyAction(ctx, config, subject, options.classifierClient, options.systemOneClient);
     store.cacheDecision(subject.actionHash, classifierDecision);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

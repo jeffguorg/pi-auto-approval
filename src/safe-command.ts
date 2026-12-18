@@ -4,9 +4,13 @@ const SAFE_GIT_SUBCOMMANDS = new Set(["status", "log", "diff", "show", "rev-pars
 const SAFE_GIT_BRANCH_FLAGS = new Set(["--show-current", "--list", "--all", "--merged", "--no-merged", "-a", "-r", "-v", "-vv"]);
 
 const UNSAFE_SHELL_TOKENS = [
+// Any occurrence of these tokens blocks the whole command string. Single "&" and
+// "|" subsume "&&"/"||"; "\n"/"\r" are shell command separators that normalization
+// would otherwise fold into argument positions.
   "|",
-  "&&",
-  "||",
+  "&",
+  "\n",
+  "\r",
   ";",
   ">",
   "<",
@@ -19,8 +23,9 @@ export function normalizeCommand(command: string): string {
 }
 
 function unwrapBashLc(command: string): string | null {
-  const normalized = normalizeCommand(command);
-  const match = normalized.match(/^bash\s+-lc\s+(['"])([\s\S]*)\1$/);
+  // Match the raw command (trimmed only): collapsing internal whitespace here would
+  // erase newline command separators hidden inside the `bash -lc` script string.
+  const match = command.trim().match(/^bash[ \t]+-lc[ \t]+(['"])([\s\S]*)\1$/);
   return match ? match[2] : null;
 }
 

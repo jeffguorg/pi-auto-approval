@@ -18,8 +18,43 @@ export interface AutoReviewConfig {
   safeCommandAllowlist: string[];
   allow: string[];
   deny: string[];
+  workspaceWriteTools: Record<string, string | null>;
   environment: string;
   audit: boolean;
+  systemone: SystemOneSettings;
+}
+
+/**
+ * Settings for the local decision-model backend. It talks to
+ * `POST {baseUrl}/v1/systemone` (llama.cpp, llama-swap, Ollama) directly and
+ * never goes through `modelRegistry`, so it stays independent of the Pi
+ * version that is running the extension.
+ */
+export interface SystemOneSettings {
+  baseUrl: string;
+  apiKey: string | null;
+  /** Allow only when `approve.probabilities.approve` reaches this value. */
+  allowProbability: number;
+  /** Allow only when `risk.score` stays below this value. */
+  maxRiskScore: number;
+}
+
+/**
+ * Signal snapshot from a decision model. The probabilities are kept so denial
+ * reasons and audit records can explain why the gate closed.
+ */
+export interface SystemOneDetail {
+  model: string;
+  approve: number;
+  risk: number;
+  riskLabel: string;
+  authorized: number | null;
+  destructive: number | null;
+  outside: number | null;
+  network: number | null;
+  secret: number | null;
+  inputTokens?: number;
+  latencyMs: number;
 }
 
 export interface ReviewDecision {
@@ -27,6 +62,8 @@ export interface ReviewDecision {
   user_authorization?: "unknown" | "low" | "medium" | "high";
   outcome: "allow" | "deny";
   rationale?: string;
+  backend?: "systemone";
+  detail?: SystemOneDetail;
 }
 
 export interface ToolCallEventLike {

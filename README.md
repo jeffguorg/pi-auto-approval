@@ -73,6 +73,7 @@ pi install https://github.com/Europa2061/pi-auto-approval
 | `/auto-approval auto` | Enable AI review only. Classifier denial or failure blocks the tool call. |
 | `/auto-approval model` | Open the model selector for the approval classifier model. |
 | `/auto-approval model current` | Use the active Pi session model for approval classification. |
+| `/auto-approval model systemone/<id>` | Point the classifier at a local decision model served over `POST /v1/systemone` (see [Local decision models](#local-decision-models-system-one)). |
 
 ## Screenshot
 
@@ -88,7 +89,7 @@ pi-auto-approval sits between Pi tool calls and the normal approval path:
 - routing layer fast-paths disabled, read-only, workspace-safe, and session-approved actions;
 - classifier layer projects recent session context and asks the selected model for a structured allow or deny decision;
 - fallback layer asks the user when classifier review cannot safely approve;
-- audit layer writes JSONL records when auditing is enabled.
+- audit layer writes JSONL records when auditing is enabled (`audit` is off by default).
 
 ## Approval Flow
 
@@ -108,7 +109,7 @@ sequenceDiagram
 
     alt state is off
         Ext-->>Pi: No decision, use normal Pi behavior
-    else read-only tool, workspace-internal write, or safe read-only bash command
+    else read-only tool, whitelisted workspace write, or safe read-only bash command
         Ext-->>Pi: Allow
         Pi->>Tool: Execute tool call
     else exact action already approved in this session
@@ -151,7 +152,7 @@ sequenceDiagram
 
 `off` means the extension does not make automatic approval decisions.
 
-`fallback` means local fast paths handle actions that are already known to be low risk, such as trusted read-only tools, workspace-internal writes, explicitly allowlisted safe commands, or exact actions already approved in the session. Other tool calls go to the classifier first. If it allows, the tool runs. If it denies, fails, times out, or the tool is manual-only, Pi asks the human through the approval UI when UI is available.
+`fallback` means local fast paths handle actions that are already known to be low risk, such as trusted read-only tools, whitelisted workspace writes, explicitly allowlisted safe commands, or exact actions already approved in the session. Other tool calls go to the classifier first. If it allows, the tool runs. If it denies, fails, times out, or the tool is manual-only, Pi asks the human through the approval UI when UI is available.
 
 `auto` means non-fast-path tool calls use the classifier as the approval gate. Local fast paths can still allow actions that are statically known to be low risk or already approved in the current session. For reviewed actions, a classifier allow runs the tool; a classifier deny, failure, timeout, manual-only tool, or repeated denial blocks the tool call.
 
@@ -161,11 +162,67 @@ sequenceDiagram
 
 `auto` is fail-closed for reviewed actions and should be used only in trusted unattended contexts. Classifier failures and denials block the tool call. Any local fast path must be narrowly defined and statically low risk; otherwise the action is reviewed or blocked.
 
+## Workspace Write Whitelist
+
+`workspaceWriteTools` in `config.jsonc` maps exact tool names to the top-level input parameter that carries the path the tool writes. When a tool call matches a name and that parameter resolves inside the current working directory, the call is allowed directly without classifier review (audit route `workspace_write`).
+
+```jsonc
+{
+  "workspaceWriteTools": {
+    "write": "path",
+    "edit": "path",
+    "replace": "path",
+    "replace_match": "path",
+    "insert": "path",
+    "copy": "path",
+    "move": "path",
+    "undo_last_change": "path",
+    "my_plugin_super_edit": "target_path"
+  }
+}
+```
+
+Rules:
+
+- Matching is exact and case-sensitive; there are no wildcards.
+- Only top-level string parameters are consulted; nested keys are not supported.
+- User entries merge over the built-in defaults shown above. Set an entry to `null` to remove a default and send that tool back to classifier review.
+- The special value `"-"` allows a tool unconditionally: no path parameter is consulted and the workspace boundary is not checked. Reserve it for tools you fully trust to bound their own write target (for example anchor-bound edit tools that resolve the target file themselves).
+- A miss never blocks anything by itself: an unknown tool name, a missing/empty/non-string path, or a path outside the working directory (including symlink escapes) falls back to the normal pipeline — manual-only check, classifier, then human approval.
+
 ## Classifier Model
 
 By default, the approval classifier uses the current Pi session model. Use `/auto-approval model` to choose another available model from Pi's model selector.
 
 The selected value is stored as `classifierModel` in `config.jsonc`. `null` means "use the current session model".
+
+## Local decision models (System One)
+
+`classifierModel: "systemone/<model-id>"` switches the classifier to a local decision model — Kev, Laya, lev, Julia-1, OpenJev, Nimble, d3 and similar — served by llama.cpp, llama-swap or Ollama. The extension posts to `{baseUrl}/v1/systemone` itself, so this path does not depend on the Pi model registry, on the Pi version, or on a chat-completions model.
+
+```jsonc
+"classifierModel": "systemone/kev",
+"systemone": {
+  "baseUrl": "http://127.0.0.1:5800",
+  // "apiKey": "secret",
+  "allowProbability": 0.7,
+  "maxRiskScore": 1.1
+}
+```
+
+`/auto-approval model` lists the decision models the endpoint advertises (top-level `output_modalities`, llama-swap's `architecture.output_modalities`, or `capabilities.decisions`), and keeps the configured one selectable when the endpoint is unreachable.
+
+**Decision rule.** The model answers seven typed questions: a `choice` (`approve`/`deny`), a `score` for overall risk, and five `noul` signals (`authorized`, `destructive`, `outside`, `network`, `secret`). An action is approved only when all three hold:
+
+- the model chose `approve`, and
+- `approve` probability is at least `allowProbability`, and
+- `risk` score is below `maxRiskScore`.
+
+Both limits are deliberate: the probability alone lets package installs through, and the risk cap alone lets them through as well. The five signals never gate the decision; they only explain the denial reason, e.g. `auto-review(kev): approve=0.63 risk=1.92(破坏性或越界) secret=0.44`.
+
+**Failure semantics stay fail-closed.** The payload is compressed (cwd, latest user request, at most 800 characters of recent context, and the pending action, capped at 6000 characters). A timeout, a non-2xx response, a missing answer, a malformed answer, or `usage.input_tokens` above 4000 all raise an error instead of guessing: `fallback` sends the action to you, `auto` blocks it.
+
+**Limits.** A decision model is a first layer, not a security boundary; vendor model cards say not to use one as the sole control for consequential decisions. The default thresholds were calibrated on a hand-labelled set of local commands, not on your traffic, and the deny-side margin is small — treat a denial as "ask the human", and keep `fallback` mode until the approvals you observe look right.
 
 ## References
 

@@ -1,4 +1,5 @@
 import type { AutoReviewConfig, ExtensionContextLike } from "./types.js";
+import { SYSTEM_ONE_PREFIX, listSystemOneModels } from "./systemone.js";
 
 const ANSI_SGR_PATTERN = /(\x1b\[[0-9;]*m)/g;
 
@@ -251,11 +252,42 @@ function keyMatches(keybindings: KeybindingsLike, data: string, key: string, fal
   return keybindings.matches?.(data, key) ?? fallback.includes(data);
 }
 
+// Kept short: a refused local port fails instantly, and an unreachable host
+// should not stall the selector for long.
+const SYSTEM_ONE_LIST_TIMEOUT_MS = 1000;
+
+async function loadSystemOneItems(config: AutoReviewConfig): Promise<ModelItem[]> {
+  const configured = config.classifierModel?.startsWith(SYSTEM_ONE_PREFIX)
+    ? [config.classifierModel.slice(SYSTEM_ONE_PREFIX.length)]
+    : [];
+  try {
+    const served = await listSystemOneModels(config.systemone, SYSTEM_ONE_LIST_TIMEOUT_MS);
+    const ids = Array.from(new Set([...served, ...configured.filter(Boolean)])).sort();
+    return ids.map((id) => ({
+      value: `${SYSTEM_ONE_PREFIX}${id}`,
+      provider: SYSTEM_ONE_PREFIX.slice(0, -1),
+      id,
+      name: "local decision model",
+    }));
+  } catch {
+    // The endpoint is down or does not list decision models: still offer the
+    // configured one so the selector never hides the current setting.
+    return configured.map((id) => ({
+      value: `${SYSTEM_ONE_PREFIX}${id}`,
+      provider: SYSTEM_ONE_PREFIX.slice(0, -1),
+      id,
+      name: "local decision model",
+    }));
+  }
+}
+
 async function loadModelItems(ctx: ExtensionContextLike, config: AutoReviewConfig): Promise<ModelItem[]> {
   ctx.modelRegistry?.refresh?.();
   const available = await Promise.resolve(ctx.modelRegistry?.getAvailable?.() ?? []);
   const currentRef = selectedModelRef(config, ctx.model);
-  return sortModels(available.map(normalizeModel).filter((item): item is ModelItem => Boolean(item)), currentRef);
+  const chatItems = available.map(normalizeModel).filter((item): item is ModelItem => Boolean(item));
+  const systemOneItems = await loadSystemOneItems(config);
+  return sortModels([...chatItems, ...systemOneItems], currentRef);
 }
 
 function renderSearchInput(query: string, focused: boolean): string {

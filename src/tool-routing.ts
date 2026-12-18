@@ -14,6 +14,7 @@ const READ_ONLY_TOOLS = new Set([
   "mcp_list",
   "mcp_search",
   "mcp_describe",
+  "outline",
 ]);
 
 const PATH_KEYS = ["path", "file_path", "filepath", "target", "targetPath"];
@@ -64,8 +65,20 @@ export function getPathFromInput(input: unknown): string | null {
   return null;
 }
 
-export function isWorkspaceInternalPath(input: unknown, cwd: string): boolean {
-  const pathValue = getPathFromInput(input);
+export function matchWorkspaceWrite(
+  toolName: string,
+  input: unknown,
+  cwd: string,
+  rules: Record<string, string | null>,
+): boolean {
+  const pathKey = rules[toolName];
+  if (typeof pathKey !== "string" || !pathKey) {
+    return false;
+  }
+  if (pathKey === "-") {
+    return true;
+  }
+  const pathValue = getString(toRecord(input)[pathKey]);
   return Boolean(pathValue && isPathWithin(pathValue, cwd));
 }
 

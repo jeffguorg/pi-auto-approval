@@ -1,13 +1,44 @@
 {
   "enabled": false,
   "mode": "fallback",
+  // null keeps the active Pi session model as the approval classifier.
+  // Use "systemone/<model-id>" to classify with a local decision model instead.
   "classifierModel": null,
   "approvalTimeoutSeconds": 30,
   "classifierTimeoutSeconds": 90,
   "maxConsecutiveDenials": 3,
   "safeCommandAllowlist": [],
+  "workspaceWriteTools": {
+    // Built-in defaults: entries merge over these; null removes one.
+    "write": "path",
+    "edit": "path",
+    "replace": "path",
+    "replace_match": "path",
+    "insert": "path",
+    "copy": "path",
+    "move": "path",
+    "undo_last_change": "path",
+    // Tools with no top-level path parameter that you fully trust to bound their own
+    // write target (for example anchor-bound edit tools) can be allowed unconditionally:
+    // "my_anchor_edit_tool": "-"
+    // Tools that expose a top-level path parameter keep the workspace boundary check:
+    // "my_plugin_super_edit": "target_path"
+  },
   "allow": [],
   "deny": [],
   "environment": "",
-  "audit": true
+  // Audit logging writes every decision to logs/pi-auto-approval.jsonl when true.
+  "audit": false,
+  // Only used when classifierModel is "systemone/<model-id>". The extension posts
+  // to {baseUrl}/v1/systemone directly (llama.cpp, llama-swap, Ollama), so it does
+  // not depend on the Pi model registry or on a chat-completions model.
+  "systemone": {
+    "baseUrl": "http://127.0.0.1:5800",
+    // "apiKey": "secret",
+    // An action is approved only when the model says approve AND is sure enough
+    // AND the risk score stays below the cap. Both limits matter: the probability
+    // alone lets `npm install` through, the risk cap alone lets it through too.
+    "allowProbability": 0.7,
+    "maxRiskScore": 1.1
+  }
 }
