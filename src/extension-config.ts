@@ -1,10 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { AutoReviewConfig, AutoReviewMode, SystemOneSettings } from "./types.js";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { AutoReviewConfig, AutoReviewMode, ExtensionContextLike, SystemOneSettings } from "./types.js";
 import { toRecord } from "./common.js";
 
 export const EXTENSION_ID = "pi-auto-approval";
+
+/**
+ * Key in Pi's settings.json (merged global + project settings). Pi preserves
+ * unknown top-level settings keys, so the extension only reads its config and
+ * never rewrites the shared settings file.
+ */
+export const SETTINGS_KEY = "@jeffguorg/pi-auto-approval";
 
 /**
  * Local decision-model endpoint defaults. `classifierModel: "systemone/<id>"`
@@ -43,24 +50,62 @@ export const DEFAULT_CONFIG: AutoReviewConfig = {
   systemone: { ...DEFAULT_SYSTEMONE },
 };
 
-export function extensionRoot(moduleUrl = import.meta.url): string {
-  return join(dirname(fileURLToPath(moduleUrl)), "..");
+
+function explicitConfigPath(): string | undefined {
+  return process.env.PI_AUTO_APPROVAL_CONFIG_PATH?.trim()
+    || process.env.PI_AUTO_REVIEW_CONFIG_PATH?.trim()
+    || undefined;
+}
+
+export function agentDir(): string {
+  const configured = process.env.PI_CODING_AGENT_DIR?.trim();
+  const home = process.env.HOME || process.env.USERPROFILE || homedir();
+  if (configured === "~") {
+    return home;
+  }
+  if (configured?.startsWith("~/") || configured?.startsWith("~\\")) {
+    return join(home, configured.slice(2));
+  }
+  return configured || join(home, ".pi", "agent");
+}
+
+export function settingsPath(): string {
+  return join(agentDir(), "settings.json");
 }
 
 export function configPath(): string {
-  return process.env.PI_AUTO_APPROVAL_CONFIG_PATH?.trim()
-    || process.env.PI_AUTO_REVIEW_CONFIG_PATH?.trim()
-    || join(extensionRoot(), "config.jsonc");
+  return explicitConfigPath() ?? settingsPath();
 }
 
-export function logsDir(): string {
-  return process.env.PI_AUTO_APPROVAL_LOGS_DIR?.trim()
-    || process.env.PI_AUTO_REVIEW_LOGS_DIR?.trim()
-    || join(extensionRoot(), "logs");
+export function configLocation(): string {
+  const explicit = explicitConfigPath();
+  return explicit ?? `${settingsPath()} [${SETTINGS_KEY}]`;
 }
 
-export function logPath(): string {
-  return join(logsDir(), `${EXTENSION_ID}.jsonl`);
+function sanitizeSessionKey(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 128);
+}
+
+export function logsDir(ctx?: ExtensionContextLike): string {
+  const override = process.env.PI_AUTO_APPROVAL_LOGS_DIR?.trim()
+    || process.env.PI_AUTO_REVIEW_LOGS_DIR?.trim();
+  if (override) {
+    return override;
+  }
+  const runtimeDir = process.env.XDG_RUNTIME_DIR?.trim() || "/tmp";
+  const sessionId = sanitizeSessionKey(ctx?.sessionManager?.getSessionId?.());
+  return join(runtimeDir, `${EXTENSION_ID}-${sessionId ?? process.pid}`);
+}
+
+export function logPath(ctx?: ExtensionContextLike): string {
+  return join(logsDir(ctx), `${EXTENSION_ID}.jsonl`);
 }
 
 function stripJsonComments(input: string): string {
@@ -141,43 +186,65 @@ export function normalizeConfig(raw: unknown): AutoReviewConfig {
   };
 }
 
-export function loadConfig(path = configPath()): { config: AutoReviewConfig; warning?: string; created: boolean } {
-  let created = false;
-  if (!existsSync(path)) {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`, "utf-8");
-    created = true;
-  }
+export type ConfigSource = "settings" | "file" | "default";
 
+export interface LoadConfigResult {
+  config: AutoReviewConfig;
+  warning?: string;
+  source: ConfigSource;
+}
+
+function loadConfigFile(path: string, source: ConfigSource): LoadConfigResult {
   try {
-    const parsed = JSON.parse(stripJsonComments(readFileSync(path, "utf-8")));
-    return { config: normalizeConfig(parsed), created };
+    const parsed = JSON.parse(stripJsonComments(readFileSync(path, "utf-8").trimStart()));
+    return { config: normalizeConfig(parsed), source };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
-      config: { ...DEFAULT_CONFIG },
-      created,
+      config: normalizeConfig({}),
+      source,
       warning: `Failed to read pi-auto-approval config at '${path}': ${message}; using defaults.`,
     };
   }
 }
 
-export function saveConfig(config: AutoReviewConfig, path = configPath()): { success: boolean; error?: string } {
-  const normalized = normalizeConfig(config);
-  const tmpPath = `${path}.tmp`;
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(tmpPath, `${JSON.stringify(normalized, null, 2)}\n`, "utf-8");
-    renameSync(tmpPath, path);
-    return { success: true };
-  } catch (error) {
-    try {
-      if (existsSync(tmpPath)) {
-        unlinkSync(tmpPath);
-      }
-    } catch {
-      // ignore cleanup
-    }
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+function readSettings(settings?: unknown): { record: Record<string, unknown>; warning?: string } {
+  if (settings !== undefined) {
+    return { record: toRecord(settings) };
   }
+  const path = settingsPath();
+  if (!existsSync(path)) {
+    return { record: {} };
+  }
+  try {
+    const raw = readFileSync(path, "utf-8").trimStart();
+    return { record: toRecord(JSON.parse(raw)) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      record: {},
+      warning: `Failed to read Pi settings at '${path}': ${message}; using pi-auto-approval defaults.`,
+    };
+  }
+}
+
+/**
+ * Read configuration from Pi's effective settings (`pi.getSettings()`), or from
+ * the settings file when no settings object is supplied. A standalone config
+ * file remains supported through PI_AUTO_APPROVAL_CONFIG_PATH. Nothing is
+ * written back to any config file.
+ */
+export function loadConfig(settings?: unknown): LoadConfigResult {
+  const explicit = explicitConfigPath();
+  if (explicit) {
+    return loadConfigFile(explicit, "file");
+  }
+  const { record, warning } = readSettings(settings);
+  if (warning) {
+    return { config: normalizeConfig({}), source: "default", warning };
+  }
+  if (SETTINGS_KEY in record) {
+    return { config: normalizeConfig(record[SETTINGS_KEY]), source: "settings" };
+  }
+  return { config: normalizeConfig({}), source: "default" };
 }

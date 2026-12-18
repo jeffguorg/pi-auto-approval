@@ -1,13 +1,13 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { logPath } from "./extension-config.js";
-import type { AuditEntry, AutoReviewConfig } from "./types.js";
+import type { AuditEntry, AutoReviewConfig, ExtensionContextLike } from "./types.js";
 
-export async function writeAudit(config: AutoReviewConfig, entry: AuditEntry): Promise<void> {
+export async function writeAudit(ctx: ExtensionContextLike, config: AutoReviewConfig, entry: AuditEntry): Promise<void> {
   if (!config.audit) {
     return;
   }
-  const path = logPath();
+  const path = logPath(ctx);
   try {
     await mkdir(dirname(path), { recursive: true });
     await appendFile(path, `${JSON.stringify({

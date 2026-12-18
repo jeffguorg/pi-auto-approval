@@ -27,7 +27,8 @@
   "allow": [],
   "deny": [],
   "environment": "",
-  // Audit logging writes every decision to logs/pi-auto-approval.jsonl when true.
+  // Audit logging is off by default. When true, decisions are written to
+  // ${XDG_RUNTIME_DIR:-/tmp}/pi-auto-approval-<session-id-or-pid>/pi-auto-approval.jsonl.
   "audit": false,
   // Only used when classifierModel is "systemone/<model-id>". The extension posts
   // to {baseUrl}/v1/systemone directly (llama.cpp, llama-swap, Ollama), so it does

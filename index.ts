@@ -1,5 +1,6 @@
 import type { AutoReviewConfig, ExtensionContextLike, ToolCallEventLike } from "./src/types.js";
-import { configPath, DEFAULT_CONFIG, loadConfig, logPath, saveConfig } from "./src/extension-config.js";
+import { configLocation, DEFAULT_CONFIG, loadConfig, logPath, normalizeConfig } from "./src/extension-config.js";
+import type { LoadConfigResult } from "./src/extension-config.js";
 import { evaluateToolCall } from "./src/decision.js";
 import { SessionApprovalStore } from "./src/session-approval-store.js";
 import { selectClassifierModel } from "./src/model-selector.js";
@@ -8,6 +9,7 @@ import { SYSTEM_ONE_PREFIX, parseSystemOneModelRef } from "./src/systemone.js";
 type ExtensionAPI = {
   on(event: string, handler: (...args: any[]) => any): void;
   getAllTools?: () => unknown[];
+  getSettings?: () => unknown;
   registerCommand?: (
     name: string,
     definition: {
@@ -19,6 +21,8 @@ type ExtensionAPI = {
 };
 
 const STATUS_KEY = "pi-auto-approval";
+
+type SessionConfigOverrides = Partial<Pick<AutoReviewConfig, "enabled" | "mode" | "classifierModel">>;
 
 function statusText(config: AutoReviewConfig): string | undefined {
   if (!config.enabled) {
@@ -71,32 +75,50 @@ function getAutoReviewArgumentCompletions(argumentPrefix: string): Array<{ value
 }
 
 export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
-  let loadResult = loadConfig();
-  let config = loadResult.config;
+  // pi.getSettings() cannot be called while the extension is loading, so the
+  // settings are read lazily from the first event or command handler.
+  let loadResult: LoadConfigResult = { config: normalizeConfig({}), source: "default" };
+  let baseConfig = loadResult.config;
+  let sessionOverrides: SessionConfigOverrides = {};
+  let config: AutoReviewConfig = baseConfig;
+  let loaded = false;
+  let warned = false;
   const approvals = new SessionApprovalStore();
   let lastContext: ExtensionContextLike | null = null;
+
+  function currentSettings(): unknown {
+    try {
+      return pi.getSettings?.();
+    } catch {
+      // Fall back to reading the settings file directly.
+      return undefined;
+    }
+  }
+
+  function applyConfig(): void {
+    config = { ...baseConfig, ...sessionOverrides };
+  }
 
   function refresh(ctx?: ExtensionContextLike): void {
     if (ctx) {
       lastContext = ctx;
     }
-    loadResult = loadConfig();
-    config = loadResult.config;
+    loadResult = loadConfig(currentSettings());
+    baseConfig = loadResult.config;
+    loaded = true;
+    applyConfig();
     if (ctx) {
       setStatus(ctx, config);
-      if (loadResult.warning) {
+      if (loadResult.warning && !warned) {
+        warned = true;
         notify(ctx, loadResult.warning, "warning");
       }
     }
   }
 
-  function persist(next: AutoReviewConfig, ctx: ExtensionContextLike): void {
-    const saved = saveConfig(next);
-    if (!saved.success) {
-      notify(ctx, `Failed to save pi-auto-approval config: ${saved.error ?? "unknown error"}`, "error");
-      return;
-    }
-    config = next;
+  function updateSession(patch: SessionConfigOverrides, ctx: ExtensionContextLike): void {
+    sessionOverrides = { ...sessionOverrides, ...patch };
+    applyConfig();
     setStatus(ctx, config);
   }
 
@@ -105,16 +127,16 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
     refresh(ctx);
     switch (command) {
       case "off":
-        persist({ ...config, enabled: false }, ctx);
+        updateSession({ enabled: false }, ctx);
         approvals.clear();
         notify(ctx, "pi-auto-approval state: off.");
         break;
       case "fallback":
-        persist({ ...config, enabled: true, mode: "fallback" }, ctx);
+        updateSession({ enabled: true, mode: "fallback" }, ctx);
         notify(ctx, "pi-auto-approval state: fallback.");
         break;
       case "auto":
-        persist({ ...config, enabled: true, mode: "auto" }, ctx);
+        updateSession({ enabled: true, mode: "auto" }, ctx);
         notify(ctx, "pi-auto-approval state: auto.");
         break;
       case "model": {
@@ -123,12 +145,12 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
           if (selected === undefined) {
             break;
           }
-          persist({ ...config, classifierModel: selected }, ctx);
+          updateSession({ classifierModel: selected }, ctx);
           notify(ctx, `approval classifier model: ${selected ?? "current"}`);
           break;
         }
         if (rest === "current") {
-          persist({ ...config, classifierModel: null }, ctx);
+          updateSession({ classifierModel: null }, ctx);
           notify(ctx, "approval classifier model: current");
           break;
         }
@@ -137,7 +159,7 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
           break;
         }
         if (parseSystemOneModelRef(rest)) {
-          persist({ ...config, classifierModel: rest }, ctx);
+          updateSession({ classifierModel: rest }, ctx);
           notify(ctx, `approval classifier model: ${rest}`);
           break;
         }
@@ -154,8 +176,8 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
             ...(parseSystemOneModelRef(config.classifierModel)
               ? [`systemone endpoint: ${config.systemone.baseUrl}`]
               : []),
-            `config: ${configPath()}`,
-            `audit log: ${logPath()}`,
+            `config: ${configLocation()}`,
+            `audit log: ${config.audit ? logPath(ctx) : "disabled (set audit: true to enable)"}`,
           ].join("\n"),
         );
         break;
@@ -172,6 +194,7 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (_event: unknown, ctx: ExtensionContextLike) => {
     approvals.clear();
+    sessionOverrides = {};
     refresh(ctx);
   });
 
@@ -181,13 +204,14 @@ export default function piAutoApprovalExtension(pi: ExtensionAPI): void {
 
   pi.on("session_shutdown", async () => {
     approvals.clear();
+    sessionOverrides = {};
     lastContext?.ui?.setStatus?.(STATUS_KEY, undefined);
     lastContext = null;
   });
 
   pi.on("tool_call", async (event: ToolCallEventLike, ctx: ExtensionContextLike) => {
     lastContext = ctx;
-    if (loadResult.created || loadResult.warning) {
+    if (!loaded || (loadResult.warning && !warned)) {
       refresh(ctx);
     }
     return evaluateToolCall(event, ctx, config, approvals, {

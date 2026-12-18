@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import piAutoApprovalExtension from "../index.js";
 import { classifyAction, parseReviewDecision } from "../src/classifier.js";
 import { buildProjectedContext } from "../src/context-projection.js";
-import { configPath, DEFAULT_CONFIG, loadConfig, logsDir, normalizeConfig } from "../src/extension-config.js";
+import { configPath, DEFAULT_CONFIG, loadConfig, logsDir, normalizeConfig, SETTINGS_KEY } from "../src/extension-config.js";
 import { evaluateToolCall } from "../src/decision.js";
 import { columnWidth, truncateVisible } from "../src/model-selector.js";
 import { isSafeReadOnlyCommand } from "../src/safe-command.js";
@@ -89,6 +89,79 @@ async function run(): Promise<void> {
         delete process.env.PI_AUTO_REVIEW_LOGS_DIR;
       } else {
         process.env.PI_AUTO_REVIEW_LOGS_DIR = previousReviewLogsDir;
+      }
+    }
+  });
+
+  await test("loadConfig reads config from Pi settings key without touching files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-auto-approval-settings-"));
+    const previousConfigPath = process.env.PI_AUTO_APPROVAL_CONFIG_PATH;
+    const previousReviewConfigPath = process.env.PI_AUTO_REVIEW_CONFIG_PATH;
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    try {
+      delete process.env.PI_AUTO_APPROVAL_CONFIG_PATH;
+      delete process.env.PI_AUTO_REVIEW_CONFIG_PATH;
+      process.env.PI_CODING_AGENT_DIR = dir;
+      const loaded = loadConfig({
+        theme: "light",
+        [SETTINGS_KEY]: { enabled: true, mode: "auto", classifierModel: "review-provider/review-model" },
+      });
+      assert.equal(loaded.source, "settings");
+      assert.equal(loaded.config.enabled, true);
+      assert.equal(loaded.config.mode, "auto");
+      assert.equal(loaded.config.classifierModel, "review-provider/review-model");
+      assert.equal(existsSync(join(dir, "settings.json")), false);
+      assert.equal(loadConfig({ theme: "light" }).config.enabled, false);
+    } finally {
+      if (previousConfigPath === undefined) {
+        delete process.env.PI_AUTO_APPROVAL_CONFIG_PATH;
+      } else {
+        process.env.PI_AUTO_APPROVAL_CONFIG_PATH = previousConfigPath;
+      }
+      if (previousReviewConfigPath === undefined) {
+        delete process.env.PI_AUTO_REVIEW_CONFIG_PATH;
+      } else {
+        process.env.PI_AUTO_REVIEW_CONFIG_PATH = previousReviewConfigPath;
+      }
+      if (previousAgentDir === undefined) {
+        delete process.env.PI_CODING_AGENT_DIR;
+      } else {
+        process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await test("logsDir uses the runtime directory with a session key or pid", () => {
+    const previousLogsDir = process.env.PI_AUTO_APPROVAL_LOGS_DIR;
+    const previousReviewLogsDir = process.env.PI_AUTO_REVIEW_LOGS_DIR;
+    const previousRuntimeDir = process.env.XDG_RUNTIME_DIR;
+    try {
+      delete process.env.PI_AUTO_APPROVAL_LOGS_DIR;
+      delete process.env.PI_AUTO_REVIEW_LOGS_DIR;
+      process.env.XDG_RUNTIME_DIR = "/run/user/1000";
+      assert.equal(
+        logsDir({ sessionManager: { getSessionId: () => "session/one" } }),
+        "/run/user/1000/pi-auto-approval-session_one",
+      );
+      assert.equal(logsDir(), `/run/user/1000/pi-auto-approval-${process.pid}`);
+      delete process.env.XDG_RUNTIME_DIR;
+      assert.equal(logsDir(), `/tmp/pi-auto-approval-${process.pid}`);
+    } finally {
+      if (previousLogsDir === undefined) {
+        delete process.env.PI_AUTO_APPROVAL_LOGS_DIR;
+      } else {
+        process.env.PI_AUTO_APPROVAL_LOGS_DIR = previousLogsDir;
+      }
+      if (previousReviewLogsDir === undefined) {
+        delete process.env.PI_AUTO_REVIEW_LOGS_DIR;
+      } else {
+        process.env.PI_AUTO_REVIEW_LOGS_DIR = previousReviewLogsDir;
+      }
+      if (previousRuntimeDir === undefined) {
+        delete process.env.XDG_RUNTIME_DIR;
+      } else {
+        process.env.XDG_RUNTIME_DIR = previousRuntimeDir;
       }
     }
   });
@@ -445,7 +518,7 @@ async function run(): Promise<void> {
     assert.equal(usedModel, reviewModel);
   });
 
-  await test("auto-approval model command opens model selector and persists selection", async () => {
+  await test("auto-approval model command applies selection to the current session without writing files", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-auto-approval-config-"));
     const previousConfigPath = process.env.PI_AUTO_APPROVAL_CONFIG_PATH;
     process.env.PI_AUTO_APPROVAL_CONFIG_PATH = join(dir, "config.jsonc");
@@ -482,7 +555,10 @@ async function run(): Promise<void> {
       "other-provider/other-model",
       "review-provider/review-model",
     ]);
-    assert.equal(loadConfig(process.env.PI_AUTO_APPROVAL_CONFIG_PATH).config.classifierModel, "review-provider/review-model");
+    const notifications: string[] = [];
+    await commandHandlers.get("auto-approval")?.("status", ctx({ ui: { notify: (message) => notifications.push(message) } }));
+    assert.match(notifications.at(-1) ?? "", /approval classifier model: review-provider\/review-model/);
+    assert.equal(existsSync(join(dir, "config.jsonc")), false);
     rmSync(dir, { recursive: true, force: true });
     if (previousConfigPath === undefined) {
       delete process.env.PI_AUTO_APPROVAL_CONFIG_PATH;
@@ -540,7 +616,10 @@ async function run(): Promise<void> {
     assert.equal(rendered.some((line) => line.includes("Search:")), true);
     assert.equal(rendered.some((line) => line.includes("current [auto-approval]")), true);
     assert.equal(rendered.some((line) => line.includes("review-model [review-provider]")), true);
-    assert.equal(loadConfig(process.env.PI_AUTO_APPROVAL_CONFIG_PATH).config.classifierModel, "review-provider/review-model");
+    const notifications: string[] = [];
+    await commandHandlers.get("auto-approval")?.("status", ctx({ ui: { notify: (message) => notifications.push(message) } }));
+    assert.match(notifications.at(-1) ?? "", /approval classifier model: review-provider\/review-model/);
+    assert.equal(existsSync(join(dir, "config.jsonc")), false);
     rmSync(dir, { recursive: true, force: true });
     if (previousConfigPath === undefined) {
       delete process.env.PI_AUTO_APPROVAL_CONFIG_PATH;
@@ -642,7 +721,9 @@ async function run(): Promise<void> {
     await command?.("model review-model", commandContext);
     await command?.("model review-provider/review-model", commandContext);
 
-    assert.equal(loadConfig(process.env.PI_AUTO_APPROVAL_CONFIG_PATH).config.classifierModel, null);
+    await command?.("status", commandContext);
+    assert.match(notifications.at(-1) ?? "", /approval classifier model: current/);
+    assert.equal(existsSync(join(dir, "config.jsonc")), false);
     assert.deepEqual(notifications.filter((message) => message.includes("Use /auto-approval model")), [
       "Use /auto-approval model to select an approval classifier model.",
       "Use /auto-approval model to select an approval classifier model.",

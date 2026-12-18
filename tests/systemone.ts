@@ -3,7 +3,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { DEFAULT_CONFIG, DEFAULT_SYSTEMONE } from "../src/extension-config.js";
 import { evaluateToolCall } from "../src/decision.js";
-import { loadConfig } from "../src/extension-config.js";
 import { SessionApprovalStore } from "../src/session-approval-store.js";
 import {
   MAX_STATE_CHARS,
@@ -510,10 +509,10 @@ async function run(): Promise<void> {
 
       await command("model systemone", commandContext);
       assert.match(notifications.at(-1) ?? "", /needs a model id/);
-      assert.equal(loadConfig(process.env.PI_AUTO_APPROVAL_CONFIG_PATH).config.classifierModel, null);
+      await command("status", commandContext);
+      assert.match(notifications.at(-1) ?? "", /approval classifier model: current/);
 
       await command("model systemone/kev", commandContext);
-      assert.equal(loadConfig(process.env.PI_AUTO_APPROVAL_CONFIG_PATH).config.classifierModel, "systemone/kev");
       assert.equal(notifications.at(-1), "approval classifier model: systemone/kev");
 
       await command("status", commandContext);
@@ -522,8 +521,8 @@ async function run(): Promise<void> {
       assert.match(status, /systemone endpoint: http:\/\/127\.0\.0\.1:5800/);
 
       await command("model current", commandContext);
-      assert.equal(loadConfig(process.env.PI_AUTO_APPROVAL_CONFIG_PATH).config.classifierModel, null);
       await command("status", commandContext);
+      assert.match(notifications.at(-1) ?? "", /approval classifier model: current/);
       assert.doesNotMatch(notifications.at(-1) ?? "", /systemone endpoint:/);
     } finally {
       if (previousConfigPath === undefined) {

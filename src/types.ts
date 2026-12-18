@@ -112,6 +112,7 @@ export interface ExtensionContextLike {
   sessionManager?: {
     getEntries?: () => unknown[];
     getBranch?: () => unknown[];
+    getSessionId?: () => string | undefined;
   };
 }
 

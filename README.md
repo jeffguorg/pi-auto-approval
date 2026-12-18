@@ -37,7 +37,7 @@ Reload Pi and enable the recommended mode:
 
 Pi treats GitHub and npm sources as different packages. Remove the GitHub installation before using the npm package so the extension is not loaded twice.
 
-Before removing it, run `/auto-approval status` and back up the displayed `config.jsonc` if you want to keep custom settings. The default config path is inside the installed package and does not move automatically between package sources.
+Configuration lives in Pi's settings (`~/.pi/agent/settings.json` globally, or `.pi/settings.json` per project) under the `"@jeffguorg/pi-auto-approval"` key, so switching package sources does not move it. If you upgraded from an older version that stored `config.jsonc` inside the package, copy that object into `settings.json` under the same key.
 
 For a user installation:
 
@@ -67,13 +67,31 @@ pi install https://github.com/Europa2061/pi-auto-approval
 
 | Command | Effect |
 | --- | --- |
-| `/auto-approval status` | Show current state, approval classifier model, config path, and audit log path. |
+| `/auto-approval status` | Show current state, approval classifier model, config source, and audit log path. |
 | `/auto-approval off` | Disable automatic approval. Tool approvals return to Pi's normal behavior. |
 | `/auto-approval fallback` | Enable AI review with human approval fallback when the classifier denies or fails. |
 | `/auto-approval auto` | Enable AI review only. Classifier denial or failure blocks the tool call. |
 | `/auto-approval model` | Open the model selector for the approval classifier model. |
 | `/auto-approval model current` | Use the active Pi session model for approval classification. |
 | `/auto-approval model systemone/<id>` | Point the classifier at a local decision model served over `POST /v1/systemone` (see [Local decision models](#local-decision-models-system-one)). |
+
+## Configuration
+
+Add the config object to `~/.pi/agent/settings.json` (or `.pi/settings.json` for a project) under `"@jeffguorg/pi-auto-approval"`:
+
+```json
+{
+  "@jeffguorg/pi-auto-approval": {
+    "enabled": true,
+    "mode": "fallback",
+    "audit": false
+  }
+}
+```
+
+Pi merges global and project settings before `pi.getSettings()` returns them; the extension reads that object and never writes settings files. `/auto-approval off|fallback|auto|model` only override the current session.
+
+`audit` is off by default. When enabled, JSONL audit records go to `${XDG_RUNTIME_DIR:-/tmp}/pi-auto-approval-<session-id-or-pid>/pi-auto-approval.jsonl` (or `PI_AUTO_APPROVAL_LOGS_DIR` when set). `PI_AUTO_APPROVAL_CONFIG_PATH` can still point at a standalone JSON/JSONC config file for development.
 
 ## Screenshot
 
@@ -85,11 +103,11 @@ pi install https://github.com/Europa2061/pi-auto-approval
 
 pi-auto-approval sits between Pi tool calls and the normal approval path:
 
-- command layer registers `/auto-approval` and persists local config;
+- command layer registers `/auto-approval` and applies session-scoped overrides on top of the settings config;
 - routing layer fast-paths disabled, read-only, workspace-safe, and session-approved actions;
 - classifier layer projects recent session context and asks the selected model for a structured allow or deny decision;
 - fallback layer asks the user when classifier review cannot safely approve;
-- audit layer writes JSONL records when auditing is enabled (`audit` is off by default).
+- audit layer writes JSONL records to the runtime log directory when auditing is enabled (`audit` is off by default).
 
 ## Approval Flow
 
@@ -164,7 +182,7 @@ sequenceDiagram
 
 ## Workspace Write Whitelist
 
-`workspaceWriteTools` in `config.jsonc` maps exact tool names to the top-level input parameter that carries the path the tool writes. When a tool call matches a name and that parameter resolves inside the current working directory, the call is allowed directly without classifier review (audit route `workspace_write`).
+`workspaceWriteTools` in the `"@jeffguorg/pi-auto-approval"` settings object maps exact tool names to the top-level input parameter that carries the path the tool writes. When a tool call matches a name and that parameter resolves inside the current working directory, the call is allowed directly without classifier review (audit route `workspace_write`).
 
 ```jsonc
 {
@@ -194,7 +212,7 @@ Rules:
 
 By default, the approval classifier uses the current Pi session model. Use `/auto-approval model` to choose another available model from Pi's model selector.
 
-The selected value is stored as `classifierModel` in `config.jsonc`. `null` means "use the current session model".
+The selected value applies to the current session. Set `classifierModel` in the `"@jeffguorg/pi-auto-approval"` settings object to persist it; `null` means "use the current session model".
 
 ## Local decision models (System One)
 
@@ -236,4 +254,4 @@ Run the local Pi-side smoke regression with:
 npm run smoke:pi
 ```
 
-The smoke script runs in temporary config and log directories. It verifies `/auto-approval fallback`, `/auto-approval auto`, safe bash command allow, suspicious bash command human fallback or denial, and JSONL audit log contents.
+The smoke script runs in temporary settings and log directories. It verifies `/auto-approval fallback`, `/auto-approval auto`, safe bash command allow, suspicious bash command human fallback or denial, and JSONL audit log contents.

@@ -68,7 +68,7 @@ async function handleHumanFallback(
     } else {
       store.recordNonDenial();
     }
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "human",
       mode: config.mode,
@@ -90,7 +90,7 @@ async function handleHumanFallback(
       ?? auditBase.classifierDecision?.rationale
       ?? auditBase.failureReason
       ?? "Manual approval was rejected.";
-  await writeAudit(config, {
+  await writeAudit(ctx, config, {
     event: "decision",
     route: "human",
     mode: config.mode,
@@ -132,7 +132,7 @@ export async function evaluateToolCall(
   const toolDefinition = findToolDefinition(toolName, options.tools ?? []);
 
   if (isReadOnlyTool(toolName, toolDefinition)) {
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "readonly",
       mode: config.mode,
@@ -146,7 +146,7 @@ export async function evaluateToolCall(
   }
 
   if (matchWorkspaceWrite(toolName, input, cwd, config.workspaceWriteTools)) {
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "workspace_write",
       mode: config.mode,
@@ -167,7 +167,7 @@ export async function evaluateToolCall(
         failureReason: "This tool requires explicit user interaction and cannot be auto-approved.",
       });
     }
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "manual_only",
       mode: config.mode,
@@ -185,7 +185,7 @@ export async function evaluateToolCall(
     const command = getString(toRecord(input).command);
     if (command && isSafeReadOnlyCommand(command, config)) {
       store.recordNonDenial();
-      await writeAudit(config, {
+      await writeAudit(ctx, config, {
         event: "decision",
         route: "safe_command",
         mode: config.mode,
@@ -200,7 +200,7 @@ export async function evaluateToolCall(
   }
 
   if (store.isExactApproved(subject.actionHash)) {
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "session_approval",
       mode: config.mode,
@@ -217,7 +217,7 @@ export async function evaluateToolCall(
   if (cached) {
     if (cached.outcome === "allow") {
       store.recordNonDenial();
-      await writeAudit(config, {
+      await writeAudit(ctx, config, {
         event: "decision",
         route: "classifier_cache",
         mode: config.mode,
@@ -255,7 +255,7 @@ export async function evaluateToolCall(
       });
     }
     store.recordDenial();
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "classifier",
       mode: config.mode,
@@ -271,7 +271,7 @@ export async function evaluateToolCall(
 
   if (classifierDecision.outcome === "allow") {
     store.recordNonDenial();
-    await writeAudit(config, {
+    await writeAudit(ctx, config, {
       event: "decision",
       route: "classifier",
       mode: config.mode,
@@ -294,7 +294,7 @@ export async function evaluateToolCall(
     });
   }
 
-  await writeAudit(config, {
+  await writeAudit(ctx, config, {
     event: "decision",
     route: "classifier",
     mode: config.mode,

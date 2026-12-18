@@ -37,7 +37,7 @@ pi install -l npm:pi-auto-approval
 
 Pi 会把 GitHub 和 npm 来源视为两个不同的包。使用 npm 包前，请先移除 GitHub 安装，避免扩展被重复加载。
 
-如果需要保留自定义配置，请先运行 `/auto-approval status`，备份其中显示的 `config.jsonc`。默认配置文件位于扩展安装目录内，更换安装来源时不会自动迁移。
+配置保存在 Pi 设置文件（全局 `~/.pi/agent/settings.json`，项目级 `.pi/settings.json`）的 `"@jeffguorg/pi-auto-approval"` 键下，更换安装来源时不会移动。如果你是从把 `config.jsonc` 存在包内的旧版本升级，请把那个对象复制到 `settings.json` 的同名键下。
 
 用户级安装迁移：
 
@@ -67,13 +67,31 @@ pi install https://github.com/Europa2061/pi-auto-approval
 
 | 命令 | 效果 |
 | --- | --- |
-| `/auto-approval status` | 显示当前状态、审批分类器模型、配置文件路径和审计日志路径。 |
+| `/auto-approval status` | 显示当前状态、审批分类器模型、配置来源和审计日志路径。 |
 | `/auto-approval off` | 关闭自动审批。工具审批回到 Pi 的默认行为。 |
 | `/auto-approval fallback` | 开启 AI 审批；当分类器拒绝或失败时，回退到人工审批。 |
 | `/auto-approval auto` | 只使用 AI 审批。分类器拒绝或失败时直接阻止工具调用。 |
 | `/auto-approval model` | 打开审批分类器模型选择器。 |
 | `/auto-approval model current` | 使用当前 Pi 会话模型作为审批分类器模型。 |
 | `/auto-approval model systemone/<id>` | 让分类器改用 `POST /v1/systemone` 服务的本地决策模型（见[本地决策模型](#本地决策模型system-one)）。 |
+
+## 配置
+
+把配置对象放在 `~/.pi/agent/settings.json`（项目级可用 `.pi/settings.json`）的 `"@jeffguorg/pi-auto-approval"` 键下：
+
+```json
+{
+  "@jeffguorg/pi-auto-approval": {
+    "enabled": true,
+    "mode": "fallback",
+    "audit": false
+  }
+}
+```
+
+Pi 会先合并全局和项目设置再由 `pi.getSettings()` 返回；扩展只读取这个对象，不会写设置文件。`/auto-approval off|fallback|auto|model` 只对当前会话生效。
+
+`audit` 默认关闭。开启后，JSONL 审计记录写入 `${XDG_RUNTIME_DIR:-/tmp}/pi-auto-approval-<session-id-or-pid>/pi-auto-approval.jsonl`（设置了 `PI_AUTO_APPROVAL_LOGS_DIR` 时用该目录）。开发时仍可用 `PI_AUTO_APPROVAL_CONFIG_PATH` 指向独立的 JSON/JSONC 配置文件。
 
 ## 截图
 
@@ -85,11 +103,11 @@ pi install https://github.com/Europa2061/pi-auto-approval
 
 pi-auto-approval 位于 Pi 工具调用和默认审批路径之间：
 
-- 命令层注册 `/auto-approval` 并持久化本地配置；
+- 命令层注册 `/auto-approval`，在设置配置之上应用会话级覆盖；
 - 路由层快速处理关闭、只读、工作区安全、会话已批准等动作；
 - 分类器层投影最近会话上下文，并让选定模型返回结构化允许或拒绝决策；
 - 兜底层在分类器无法安全放行时请求人工审批；
-- 审计层在启用审计时写入 JSONL 记录（`audit` 默认关闭）。
+- 审计层在启用审计时把 JSONL 记录写入运行时日志目录（`audit` 默认关闭）。
 
 ## 审批流程
 
@@ -164,7 +182,7 @@ sequenceDiagram
 
 ## 工作区写入白名单
 
-`config.jsonc` 中的 `workspaceWriteTools` 把精确的工具名映射到该工具输入顶层的写路径参数名。工具调用的名字命中且该参数解析后位于当前工作目录内时，直接放行、不经过分类器（审计路由为 `workspace_write`）。
+`"@jeffguorg/pi-auto-approval"` 设置对象中的 `workspaceWriteTools` 把精确的工具名映射到该工具输入顶层的写路径参数名。工具调用的名字命中且该参数解析后位于当前工作目录内时，直接放行、不经过分类器（审计路由为 `workspace_write`）。
 
 ```jsonc
 {
@@ -194,7 +212,7 @@ sequenceDiagram
 
 默认情况下，审批分类器使用当前 Pi 会话模型。使用 `/auto-approval model` 可以从 Pi 的模型选择器中选择另一个可用模型。
 
-选中的值会保存为 `config.jsonc` 中的 `classifierModel`。`null` 表示“使用当前会话模型”。
+选中的值只对当前会话生效。要在 `"@jeffguorg/pi-auto-approval"` 设置对象中设置 `classifierModel` 才能持久化；`null` 表示“使用当前会话模型”。
 
 ## 本地决策模型（System One）
 
@@ -236,4 +254,4 @@ sequenceDiagram
 npm run smoke:pi
 ```
 
-该脚本会在临时配置和日志目录中运行，验证 `/auto-approval fallback`、`/auto-approval auto`、安全 bash 命令放行、可疑 bash 命令的人工兜底或拒绝，以及 JSONL 审计日志内容。
+该脚本会在临时设置和日志目录中运行，验证 `/auto-approval fallback`、`/auto-approval auto`、安全 bash 命令放行、可疑 bash 命令的人工兜底或拒绝，以及 JSONL 审计日志内容。
